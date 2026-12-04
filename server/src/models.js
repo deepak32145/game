@@ -132,7 +132,7 @@ export const BotDecision = mongoose.model('BotDecision', botDecisionSchema);
 
 // What the bot has learned about each player it has played against, across all its games.
 // Only what it saw at the table: the actions, and cards that were shown face up.
-export const NOTE_COUNTS = ['hands', 'vpip', 'pfr', 'bets', 'calls', 'folds', 'facedBet', 'foldedToBet', 'checkedTo', 'stabbed', 'riverFaced', 'riverCalls', 'riverBets', 'riverBetShown', 'riverBluffShown', 'showdowns', 'sessions'];
+export const NOTE_COUNTS = ['hands', 'vpip', 'pfr', 'bets', 'calls', 'folds', 'facedBet', 'foldedToBet', 'checkedTo', 'stabbed', 'riverFaced', 'riverCalls', 'riverBets', 'riverBetShown', 'riverBluffShown', 'showdowns', 'sessions', 'checkFaced', 'checkFolded'];
 const playerNoteSchema = new mongoose.Schema({
   uid: { type: String, required: true, unique: true },
   name: String,

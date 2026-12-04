@@ -178,19 +178,23 @@ export function createBots({ brain, notify, express = null }) {
     let betPending = false;
     let checkedBefore = false;
     let riverAggro = false;
+    let theyChecked = false; // they checked earlier on this street
     for (const a of hand.actions) {
       if (a.st === 'preflop' || a.st === 'result') continue;
-      if (a.st !== street) { street = a.st; betPending = false; checkedBefore = false; }
+      if (a.st !== street) { street = a.st; betPending = false; checkedBefore = false; theyChecked = false; }
       if (a.seat === p.seat) {
         if (betPending) {
           d.facedBet += 1;
           if (a.t === 'fold') d.foldedToBet += 1;
+          // Checked, then bet into: their range is weak here, and how often they fold says a lot.
+          if (theyChecked) { d.checkFaced += 1; if (a.t === 'fold') d.checkFolded += 1; }
           if (street === 'river') { d.riverFaced += 1; if (a.t === 'call') d.riverCalls += 1; }
         } else if (checkedBefore) {
           d.checkedTo += 1;
           if (a.t === 'bet' || a.t === 'raise') d.stabbed += 1;
         }
         if (street === 'river' && (a.t === 'bet' || a.t === 'raise')) riverAggro = true;
+        if (a.t === 'check' && !betPending) theyChecked = true;
       }
       if (a.t === 'bet' || a.t === 'raise') betPending = true;
       else if (a.t === 'check') checkedBefore = true;
@@ -658,6 +662,7 @@ export function createBots({ brain, notify, express = null }) {
         betsWhenCheckedTo: n.checkedTo >= 4 ? pc(n.stabbed, n.checkedTo) : null,
         riverCall: n.riverFaced >= 3 ? pc(n.riverCalls, n.riverFaced) : null,
         riverBluffs: n.riverBetShown ? `${n.riverBluffShown || 0} of ${n.riverBetShown}` : null,
+        checkFold: n.checkFaced >= 4 ? pc(n.checkFolded, n.checkFaced) : null,
         style: profile(n),
         shown: (n.shown || []).slice(-3),
         lastSeen: n.lastSeen,

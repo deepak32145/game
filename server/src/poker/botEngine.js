@@ -377,12 +377,12 @@ function rangePlay(sit, style, f) {
   const realDraw = !river && (f.flushDraw || f.oesd);
 
   // Expected chips back from putting in `extra` more, given who continues and how we do against them.
-  const evOfBet = (extra, villainFacing, potIfCalled) => {
+  const evOfBet = (extra, villainFacing, potIfCalled, t = tend) => {
     let ev = 0;
     let callW = 0;
     let winW = 0;
     for (const s of sample) {
-      const c = continues(s.cls, villainFacing / Math.max(1, pot), vStyle, tend, street);
+      const c = continues(s.cls, villainFacing / Math.max(1, pot), vStyle, t, street);
       ev += s.w * (c * (s.eq * potIfCalled - extra) + (1 - c) * pot);
       callW += s.w * c;
       winW += s.w * c * s.eq;
@@ -392,6 +392,11 @@ function rangePlay(sit, style, f) {
 
   // ---- nobody has bet: check, or bet one of a few sizes ----
   if (toCall === 0) {
+    // Did they check to us this street? Then their range is weak, and how often they fold after
+    // checking (not their overall fold rate, which includes the times they have something) decides
+    // whether a small stab works.
+    const theyChecked = sit.actions.some((a) => a.st === street && a.seat === sit.villainSeat && a.t === 'check');
+    const betTend = theyChecked ? { ...tend, foldToBet: tend.checkFold ?? null, riverCall: tend.checkFold != null ? 1 - tend.checkFold : null } : tend;
     // Checking: in position the street ends and we see a showdown share. Out of position they act next:
     // they may bet (strong hands, and bluffs), and we call when it pays, which picks off their bluffs.
     let checkEv = eq * pot;
@@ -416,22 +421,24 @@ function rangePlay(sit, style, f) {
       // Sensible sizes: up to the pot before the river; overbets up to twice the pot on the river;
       // all-in only when the stack is small next to the pot (or it is the river and a 2x overbet covers it).
       const shortStack = sit.maxRaiseTo - sit.myBet <= pot * (river ? 2 : 1.5);
-      const sizes = [[0.33, 'a third of the pot'], [0.66, 'two thirds of the pot'], [1, 'the pot'], ...(river ? [[1.5, 'an overbet'], [2, 'twice the pot']] : []), ...(shortStack ? [[null, 'all-in']] : [])];
+      const sizes = [[0.33, 'a third of the pot'], [0.5, 'half the pot'], [0.66, 'two thirds of the pot'], [1, 'the pot'], ...(river ? [[1.5, 'an overbet'], [2, 'twice the pot']] : []), ...(shortStack ? [[null, 'all-in']] : [])];
       const seen = new Set();
       for (const [x, label] of sizes) {
         const to = x == null ? sit.maxRaiseTo : legal(sit.myBet + pot * x);
         if (seen.has(to)) continue;
         seen.add(to);
         const b = to - sit.myBet;
-        const r = evOfBet(b, b, pot + 2 * b);
+        const r = evOfBet(b, b, pot + 2 * b, theyChecked ? betTend : tend);
+        const smallStab = theyChecked && x != null && x <= 0.5;
         // On the river nothing is left to protect: bet for value only when called by worse more often
         // than not, or as a bluff with a hand that can't win a showdown. Middling hands check and catch.
         if (river && r.winWhenCalled < 0.55 && eq >= 0.42) continue;
         // A bet that is called most of the time and loses most of those is burning money,
         // unless it is a real draw before the river (and not against a fish, who calls anyway).
         if (r.called > 0.55 && r.winWhenCalled < 0.45 && !(realDraw && !fish)) continue;
-        // Against a fish: value only. Bet when well ahead of the hands that call; never bluff.
-        if (fish && r.winWhenCalled < 0.55) continue;
+        // Against a fish: value, plus small stabs when he checks to us (he gives up a lot then).
+        // Never a big bluff into him.
+        if (fish && r.winWhenCalled < 0.55 && !smallStab) continue;
         // Size by strength against a fish: thin value small (he calls with worse), big hands big.
         if (fish && r.winWhenCalled < 0.72 && (x == null || x > 0.5)) continue;
         // Mood leans on bluffs: bolder when confident or tilted, straighter after being caught.
@@ -468,7 +475,7 @@ function rangePlay(sit, style, f) {
       const best = options.find((o) => o.kind === 'bet');
       return check(`check ${what}: ${pct(eq)} vs their range (${theirs})${best ? `; a bet is called ${pct(best.called)} and wins ${pct(best.winWhenCalled)} then` : ''}${checkNote}`);
     }
-    const why = pick.winWhenCalled >= 0.5 ? (fish ? 'for value against a calling station' : 'for value') : !river && eq >= 0.5 ? 'for protection' : 'as a bluff';
+    const why = pick.winWhenCalled >= 0.5 ? (fish ? 'for value against a calling station' : 'for value') : theyChecked && pick.called < 0.55 ? `to take it away (he checked; folds ${tend.checkFold != null ? pct(tend.checkFold) : 'often'} after checking)` : !river && eq >= 0.5 ? 'for protection' : 'as a bluff';
     return bet(pick.to, `bet ${pick.label} ${why} with ${what}: called ${pct(pick.called)}, wins ${pct(pick.winWhenCalled)} when called (their range: ${theirs})`);
   }
 
@@ -488,6 +495,10 @@ function rangePlay(sit, style, f) {
       const extra = to - sit.myBet;
       const potIfCalled = pot + extra + (to - theirBet);
       const r = evOfBet(extra, to - theirBet, potIfCalled);
+      // Raising a fish is for value only: he calls, so a raise must win most of the time when called.
+      if (fish && r.winWhenCalled < 0.6) continue;
+      // Against anyone, a bluff-raise needs a real chance they fold.
+      if (r.winWhenCalled < 0.45 && r.called > 0.4) continue;
       options.push({ kind: 'raise', to, label, ...r });
     }
   }

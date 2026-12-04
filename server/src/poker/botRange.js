@@ -102,6 +102,8 @@ export function tendencies(o) {
     riverBluff: o.riverBetShown >= 3 ? o.riverBluffShown / o.riverBetShown : null,
     // How often they call a bet on the river.
     riverCall: o.riverFaced >= 3 ? o.riverCalls / o.riverFaced : null,
+    // When they check and then face a bet on the same street, how often they fold.
+    checkFold: o.checkFaced >= 4 ? o.checkFolded / o.checkFaced : null,
   };
 }
 
@@ -140,7 +142,9 @@ function likelihood(cls, action, size, style, tend = {}, street = '') {
   if (action === 'call') {
     const loose = st === 'station' ? 1.5 : st === 'nit' ? 0.6 : 1;
     // Up to the pot, bigger bets fold out more; beyond the pot (overbets, shoves) calls fall off fast.
-    const over = size > 1 ? 1 / (1 + (size - 1) * 0.9) : 1;
+    // (A player who rarely folds barely folds more to a big bet or a shove than to a small one.)
+    const sticky = st === 'station' || (tend.foldToBet != null && tend.foldToBet < 0.35) || (river && tend.riverCall != null && tend.riverCall >= 0.65);
+    const over = size > 1 ? 1 / (1 + (size - 1) * (sticky ? 0.25 : 0.9)) : 1;
     const shrink = (base, per) => clamp(base * loose * (1 - per * Math.min(big, 1)) * over, 0.01, 0.98);
     // Bigger bets fold out more of the middle: medium hands call a small bet often, a big one less.
     const p = st === 'station'

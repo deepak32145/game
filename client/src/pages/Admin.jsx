@@ -307,7 +307,7 @@ function BotPanel({ token }) {
             <thead>
               <tr>
                 <th>Player</th><th>Reads as</th><th title="Hands seen / games">Hands</th><th title="Share of hands they put money in">Plays</th><th title="Share of hands they raise before the flop">Raises</th>
-                <th title="Bets and raises per call after the flop">Aggr.</th><th title="Folds when bet into after the flop">Folds to bet</th><th title="Bets when checked to">Stabs</th><th title="Calls a river bet">River calls</th><th title="River bets shown down that were bluffs">River bluffs</th><th />
+                <th title="Bets and raises per call after the flop">Aggr.</th><th title="Folds when bet into after the flop">Folds to bet</th><th title="Bets when checked to">Stabs</th><th title="Folds when he checks and then faces a bet">Folds after checking</th><th title="Calls a river bet">River calls</th><th title="River bets shown down that were bluffs">River bluffs</th><th />
               </tr>
             </thead>
             <tbody>
@@ -321,6 +321,7 @@ function BotPanel({ token }) {
                   <td>{p.aggression ?? 'high'}</td>
                   <td>{p.foldToBet != null ? `${p.foldToBet}%` : '—'}</td>
                   <td>{p.betsWhenCheckedTo != null ? `${p.betsWhenCheckedTo}%` : '—'}</td>
+                  <td>{p.checkFold != null ? `${p.checkFold}%` : '—'}</td>
                   <td>{p.riverCall != null ? `${p.riverCall}%` : '—'}</td>
                   <td>{p.riverBluffs ?? '—'}</td>
                   <td><button className="btn small" onClick={() => forgetPlayer(p)}>Forget</button></td>
