@@ -247,11 +247,12 @@ function preflop(sit, style) {
   }
 
   // Facing a 3-bet or more.
-  const fourAt = (hu ? 10 : raiser === 'maniac' ? 12 : 13) + s;
-  if (score >= fourAt) return sit.canRaise ? bet(sized(sit, facing * 2.3), `4-bet with ${name}`) : call(`call with ${name}`);
-  if (sit.iRaised && bluffCandidate && hi >= 11 && sit.canRaise && roll <= (hu ? 14 : 8) * style.bluff) return bet(sized(sit, facing * 2.3), `4-bet bluff with ${name}`);
+  // Re-raise again only with a premium, or a hand well ahead of the range that re-raises us. A tight
+  // re-raiser (a fish who rarely does it) has it: K-Q is crushed by A-K, Q-Q+.
   const pr = priceToCall(sit, hole);
-  if (sit.canRaise && pr.eq >= 0.62 && share < 0.5) return bet(sized(sit, facing * 2.3), `4-bet ${name}: ${pct(pr.eq)} vs their top ${pct(pr.width)}`);
+  const premium = score >= 14 || (score >= 12 && hi === 12); // Q-Q+, A-K
+  if (sit.canRaise && (premium || (pr.eq >= 0.58 && share < 0.5))) return bet(sized(sit, facing * 2.3), `4-bet ${name}: ${pct(pr.eq)} vs their top ${pct(pr.width)}`);
+  if (sit.iRaised && bluffCandidate && hi >= 11 && sit.canRaise && !fish && pr.width >= 0.15 && roll <= (hu ? 14 : 8) * style.bluff) return bet(sized(sit, facing * 2.3), `4-bet bluff with ${name}`);
   if (pr.real >= pr.need) return call(`call the re-raise with ${name}: ${pct(pr.eq)} vs their top ${pct(pr.width)}, ${pct(pr.need)} needed`);
   return fold(`${name}: ${pct(pr.eq)} vs their top ${pct(pr.width)}, ${pct(pr.need)} needed`);
 }
@@ -375,6 +376,10 @@ function rangePlay(sit, style, f) {
   const legal = (to) => clamp(Math.round(to), sit.minRaiseTo, sit.maxRaiseTo);
   const fish = isFish(sit);
   const realDraw = !river && (f.flushDraw || f.oesd);
+  // One pair, in practice: a pair (overpair included), or two pair where one pair is the board's.
+  const onePair = /pair/i.test(f.made) && !/two pair using both|^set|^trips/i.test(f.made) && (!/^Two pair/i.test(f.made) || /one pair is on the board/.test(f.made));
+  // Has he called a bet after the flop on an earlier street this hand?
+  const calledBefore = sit.actions.some((a) => a.seat === sit.villainSeat && a.t === 'call' && a.st !== 'preflop' && a.st !== street);
 
   // Expected chips back from putting in `extra` more, given who continues and how we do against them.
   const evOfBet = (extra, villainFacing, potIfCalled, t = tend) => {
@@ -429,7 +434,8 @@ function rangePlay(sit, style, f) {
         seen.add(to);
         const b = to - sit.myBet;
         const r = evOfBet(b, b, pot + 2 * b, theyChecked ? betTend : tend);
-        const smallStab = theyChecked && x != null && x <= 0.5;
+        // (When he checks he is weak, and he folds more to a real bet than to a tiny one: up to two thirds.)
+        const smallStab = theyChecked && x != null && x <= 0.66;
         // On the river nothing is left to protect: bet for value only when called by worse more often
         // than not, or as a bluff with a hand that can't win a showdown. Middling hands check and catch.
         if (river && r.winWhenCalled < 0.55 && eq >= 0.42) continue;
@@ -441,6 +447,10 @@ function rangePlay(sit, style, f) {
         if (fish && r.winWhenCalled < 0.55 && !smallStab) continue;
         // Size by strength against a fish: thin value small (he calls with worse), big hands big.
         if (fish && r.winWhenCalled < 0.72 && (x == null || x > 0.5)) continue;
+        // Pot control: one pair (an overpair, or two pair with one pair on the board, included) does
+        // not get the whole stack in once he has called before: at most two thirds of the pot, no
+        // overbet and no all-in, unless the stack is already small next to the pot.
+        if (onePair && calledBefore && (x == null || x > 0.66) && !(x == null && sit.maxRaiseTo - sit.myBet <= pot * 1.2)) continue;
         // Mood leans on bluffs: bolder when confident or tilted, straighter after being caught.
         const lean = r.winWhenCalled < 0.5 && !fish ? pot * 0.06 * ((sit.mood?.bluffMul ?? 1) - 1) : 0;
         options.push({ kind: 'bet', to, label, ...r, ev: r.ev + lean });
@@ -483,7 +493,12 @@ function rangePlay(sit, style, f) {
   const need = toCall / (pot + toCall);
   const drawing = !river && (f.flushDraw || f.oesd);
   const implied = drawing && sit.stack > toCall * 4 ? pot * 0.06 : 0;
-  const evCall = eq * (pot + toCall) - toCall + implied + callShift(sit) * (pot + toCall);
+  // Calling before the river with a weak hand rarely realises its share: the bettor keeps betting on
+  // later streets, and no pair or a weak pair has to fold or pay off. Real pairs keep it; draws nearly.
+  const noPair = /high$|on the board only/.test(f.made);
+  const weakPair = /^weak pair|pocket pair below/.test(f.made);
+  const realise = river ? 1 : noPair || weakPair ? (realDraw ? 0.9 : sit.inPosition ? 0.75 : 0.65) : 1;
+  const evCall = eq * realise * (pot + toCall) - toCall + implied + callShift(sit) * (pot + toCall);
   const options = [{ kind: 'fold', ev: 0 }, { kind: 'call', ev: evCall }];
   if (sit.canRaise) {
     const theirBet = sit.myBet + toCall;
@@ -497,6 +512,8 @@ function rangePlay(sit, style, f) {
       const r = evOfBet(extra, to - theirBet, potIfCalled);
       // Raising a fish is for value only: he calls, so a raise must win most of the time when called.
       if (fish && r.winWhenCalled < 0.6) continue;
+      // One pair never re-raises a raise: it may call one when the price is right, never put more in.
+      if (onePair && sit.streetRaises >= 2) continue;
       // Against anyone, a bluff-raise needs a real chance they fold.
       if (r.winWhenCalled < 0.45 && r.called > 0.4) continue;
       options.push({ kind: 'raise', to, label, ...r });
@@ -522,7 +539,8 @@ function rangePlay(sit, style, f) {
   if (pick.kind === 'fold' && callShift(sit) >= 0.03 && evCall > -pot * 0.08 && roll <= 45) {
     return call(`gut call: ${sit.mood?.label || 'feels wrong to fold'} (${pct(eq)} vs their range)`);
   }
-  if (pick.kind === 'fold' && sit.inPosition && !river && evCall > -pot * 0.12 && eq >= 0.2 && villain !== 'nit' && roll <= 30 * style.bluff) {
+  // (Not against a fish: when he bets he has something, and he does not give up later.)
+  if (pick.kind === 'fold' && sit.inPosition && !river && !fish && evCall > -pot * 0.12 && eq >= 0.2 && villain !== 'nit' && roll <= 30 * style.bluff) {
     return call(`float with ${what} (${pct(eq)} vs their range), take it away later`);
   }
   const vs = `${pct(eq)} vs their range (${theirs}), ${pct(need)} needed`;

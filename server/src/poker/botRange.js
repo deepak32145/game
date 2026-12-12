@@ -104,6 +104,8 @@ export function tendencies(o) {
     riverCall: o.riverFaced >= 3 ? o.riverCalls / o.riverFaced : null,
     // When they check and then face a bet on the same street, how often they fold.
     checkFold: o.checkFaced >= 4 ? o.checkFolded / o.checkFaced : null,
+    // Of his bets and raises after the flop that we saw the cards for, how many were bluffs.
+    betBluff: o.betShown >= 6 ? o.betBluffShown / o.betShown : null,
   };
 }
 
@@ -157,12 +159,21 @@ function likelihood(cls, action, size, style, tend = {}, street = '') {
     const seenFold = river && tend.riverCall != null ? 1 - tend.riverCall : tend.foldToBet;
     if (seenFold == null) return p;
     const scale = clamp(seenFold / 0.5, 0.1, 2.5);
-    return clamp(1 - (1 - p) * scale, 0.01, 0.99);
+    // A sticky player's extra calls come from his middling hands; with nothing at all he still mostly
+    // folds, and when he folds a lot it is mostly air that goes.
+    const k = cls === 'air' ? Math.max(scale, 0.8) : cls === 'weak' ? Math.max(scale, 0.55) : scale;
+    const q = clamp(1 - (1 - p) * k, 0.01, 0.99);
+    // (Never more than about double his usual calls with nothing, or two and a half times with a weak hand.)
+    if (cls === 'air') return Math.min(q, p * 2 + 0.02);
+    if (cls === 'weak') return Math.min(q, p * 2.5 + 0.05);
+    return q;
   }
   if (action === 'raise') {
     const air = st === 'maniac' ? 0.15 : st === 'nit' || st === 'station' ? 0.01 : 0.05;
     // A station's raise is almost always a monster.
-    if (st === 'station') return { monster: 0.4, strong: 0.06, medium: 0.01, draw: 0.04, weak: 0.005, air }[cls];
+    // A calling station's raise, or that of anyone who rarely folds, is almost always a monster.
+    const sticky = st === 'station' || (tend.foldToBet != null && tend.foldToBet < 0.35);
+    if (sticky) return { monster: 0.4, strong: 0.06, medium: 0.01, draw: 0.04, weak: 0.005, air: Math.min(air, 0.01) }[cls];
     return { monster: 0.45, strong: 0.15, medium: 0.03, draw: 0.2, weak: 0.01, air }[cls];
   }
   return 1;
@@ -261,12 +272,26 @@ export function readRange(sit) {
       }
       // On the river, when we have seen how often their river bets are bluffs, make the range say so:
       // set the share of bluffs among their betting hands to what they have actually shown.
-      if (st === 'river' && (act.action === 'bet' || act.action === 'raise') && tend.riverBluff != null) {
+      // Before the river too: when we know how often his bets are bluffs, his betting range says so
+      // (weak and nothing count as bluffs; draws stay as they are).
+      if (st !== 'river' && (act.action === 'bet' || act.action === 'raise') && tend.betBluff != null) {
+        const isBluff = (i) => cls[i].cls === 'air' || cls[i].cls === 'weak';
+        const isValue = (i) => cls[i].cls === 'monster' || cls[i].cls === 'strong' || cls[i].cls === 'medium';
+        let bluffW = 0;
+        let valueW = 0;
+        for (let i = 0; i < combos.length; i++) if (isBluff(i)) bluffW += w[i]; else if (isValue(i)) valueW += w[i];
+        const r = clamp(tend.betBluff, 0.02, 0.9);
+        if (bluffW > 0 && valueW > 0) {
+          const k = clamp((r / (1 - r)) * (valueW / bluffW), 0.02, 50);
+          for (let i = 0; i < combos.length; i++) if (isBluff(i)) w[i] *= k;
+        }
+      }
+      if (st === 'river' && (act.action === 'bet' || act.action === 'raise') && (tend.riverBluff ?? tend.betBluff) != null) {
         const isBluff = (i) => ['air', 'weak', 'draw'].includes(cls[i].cls);
         let bluffW = 0;
         let valueW = 0;
         for (let i = 0; i < combos.length; i++) if (isBluff(i)) bluffW += w[i]; else valueW += w[i];
-        const r = clamp(tend.riverBluff, 0.02, 0.9);
+        const r = clamp(tend.riverBluff ?? tend.betBluff, 0.02, 0.9);
         if (bluffW > 0 && valueW > 0) {
           const k = clamp((r / (1 - r)) * (valueW / bluffW), 0.02, 50);
           for (let i = 0; i < combos.length; i++) if (isBluff(i)) w[i] *= k;

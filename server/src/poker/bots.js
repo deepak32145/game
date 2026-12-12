@@ -205,6 +205,16 @@ export function createBots({ brain, notify, express = null }) {
     if (p.revealed?.length === 2 && p.revealed.every(Boolean)) {
       shown = `${p.revealed.join(' ')}${p.hand ? ` (${p.hand})` : ''}`;
       d.showdowns = 1;
+      // Every bet or raise he made after the flop, now that we see his cards: a real hand, or a bluff
+      // (weak or nothing on the board as it was then)? Draws count as neither.
+      const AT = { flop: 3, turn: 4, river: 5 };
+      for (const a of hand.actions) {
+        if (a.seat !== p.seat || !(a.t === 'bet' || a.t === 'raise') || !AT[a.st] || hand.board.length < AT[a.st]) continue;
+        const c = shownClass(p.revealed, hand.board.slice(0, AT[a.st]));
+        if (c === 'draw' || !c) continue;
+        d.betShown += 1;
+        if (c === 'weak' || c === 'air') d.betBluffShown += 1;
+      }
       // A river bet or raise we got to see: was it a real hand, or a bluff?
       if (riverAggro && hand.board.length === 5) {
         const cls = shownClass(p.revealed, hand.board);
@@ -663,6 +673,7 @@ export function createBots({ brain, notify, express = null }) {
         riverCall: n.riverFaced >= 3 ? pc(n.riverCalls, n.riverFaced) : null,
         riverBluffs: n.riverBetShown ? `${n.riverBluffShown || 0} of ${n.riverBetShown}` : null,
         checkFold: n.checkFaced >= 4 ? pc(n.checkFolded, n.checkFaced) : null,
+        betBluffs: n.betShown >= 6 ? pc(n.betBluffShown, n.betShown) : null,
         style: profile(n),
         shown: (n.shown || []).slice(-3),
         lastSeen: n.lastSeen,
