@@ -2388,3 +2388,11 @@ body {
   .bot-log li { grid-template-columns: 1fr 1fr; }
   .pk-botbar-head small { white-space: normal; }
 }
+
+/* ---- Hand history: the admin's player picker ---- */
+.hh-admin { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 12px; margin-bottom: 10px; border: 1px solid rgba(245, 197, 66, 0.35); border-radius: 12px; background: rgba(245, 197, 66, 0.07); }
+.hh-admin-tag { font-weight: 700; color: var(--gold); font-size: 0.85rem; }
+.hh-admin label { display: flex; align-items: center; gap: 8px; }
+.hh-admin label > span { color: var(--muted); font-size: 0.85rem; }
+.hh-admin select { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; font: inherit; max-width: 70vw; }
+.hh-reveal input { accent-color: var(--gold); width: 16px; height: 16px; }

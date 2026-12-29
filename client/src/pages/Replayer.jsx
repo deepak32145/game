@@ -49,9 +49,10 @@ const bubble = (a, fmt) => {
 };
 
 // The table after every step, used when an action is clicked (the default view is the last one).
-function buildFrames(hand, meId) {
+// (reveal: the admin asked to see every card, so every hand is face up from the start.)
+function buildFrames(hand, meId, reveal = false) {
   const seats = {};
-  for (const p of hand.players) seats[p.seat] = { stack: p.start, bet: 0, folded: false, act: null, won: 0, open: p.uid === meId };
+  for (const p of hand.players) seats[p.seat] = { stack: p.start, bet: 0, folded: false, act: null, won: 0, open: reveal || p.uid === meId };
   const frames = [];
   let street = 'preflop';
   let board = 0;
@@ -165,7 +166,8 @@ function Chips() {
   );
 }
 
-export default function Replayer({ token, hands, index, me, onIndex, onClose }) {
+// asName: the admin is looking at another player's hands; label them by that name instead of "You".
+export default function Replayer({ token, hands, index, me, onIndex, onClose, extra = '', asName = '' }) {
   const hand = hands[index];
   const theme = useTableTheme();
   const [inBB, setInBB] = useState(false);
@@ -173,7 +175,9 @@ export default function Replayer({ token, hands, index, me, onIndex, onClose }) 
   const [moment, setMoment] = useState(null); // an action's index, or null for the end of the hand
   const [extras, setExtras] = useState({ best: {}, rabbit: [], rabbitBy: '' });
   const [toast, setToast] = useState('');
-  const frames = useMemo(() => (hand.actions?.length ? buildFrames(hand, me.id) : []), [hand, me.id]);
+  // The admin's "show all cards": every hand face up, folded ones too.
+  const reveal = /(^|&)reveal=1(&|$)/.test(extra);
+  const frames = useMemo(() => (hand.actions?.length ? buildFrames(hand, me.id, reveal) : []), [hand, me.id, reveal]);
   const positions = useMemo(() => positionsOf(hand), [hand]);
   const bb = hand.blinds[1] || 1;
   const fmt = (n) => (inBB ? `${(Math.round((n / bb) * 10) / 10).toLocaleString('en-IN')} BB` : Number(n || 0).toLocaleString('en-IN'));
@@ -185,11 +189,11 @@ export default function Replayer({ token, hands, index, me, onIndex, onClose }) 
     setMoment(null);
     let gone = false;
     setExtras({ best: {}, rabbit: hand.rabbit || [], rabbitBy: hand.rabbitBy || '' });
-    api(`/hand/${hand.id}`, { token })
+    api(`/hand/${hand.id}${extra ? `?${extra}` : ''}`, { token })
       .then((r) => { if (!gone) setExtras({ best: r.best || {}, rabbit: r.hand.rabbit || [], rabbitBy: r.hand.rabbitBy || '' }); })
       .catch(() => {});
     return () => { gone = true; };
-  }, [hand.id]);
+  }, [hand.id, extra]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -305,7 +309,7 @@ export default function Replayer({ token, hands, index, me, onIndex, onClose }) 
                   const spot = seatAt((p.seat - mySeat + max) % max, max);
                   const isMe = p.uid === me.id;
                   const won = atEnd ? p.won > 0 : s.won > 0;
-                  const cards = s.open && p.cards.some(Boolean) && !s.folded ? p.cards : null;
+                  const cards = s.open && p.cards.some(Boolean) && (!s.folded || reveal) ? p.cards : null;
                   const acting = moment != null && hand.actions[moment]?.seat === p.seat;
                   return (
                     <div key={p.seat} className={`hx-seat ${spot.right ? 'cards-left' : ''} ${isMe ? 'me' : ''} ${s.folded ? 'out' : ''} ${won ? 'won' : ''} ${acting ? 'acting' : ''}`} style={spot.seat}>
@@ -400,7 +404,7 @@ export default function Replayer({ token, hands, index, me, onIndex, onClose }) 
           </div>
 
           <aside className="hx-list" aria-label="Hands">
-            <div className="hx-list-head"><span>My Cards</span><span>Winner</span><span>Pot</span></div>
+            <div className="hx-list-head"><span>{asName ? `${asName}'s cards` : 'My Cards'}</span><span>Winner</span><span>Pot</span></div>
             <ul>
               {hands.map((h, i) => {
                 const myHand = h.players.find((p) => p.uid === me.id);
@@ -409,7 +413,7 @@ export default function Replayer({ token, hands, index, me, onIndex, onClose }) 
                   <li key={h.id}>
                     <button className={`hx-row ${i === index ? 'on' : ''}`} onClick={() => onIndex(i)} aria-current={i === index}>
                       <span className="hx-mycards">{myHand?.cards?.every(Boolean) ? myHand.cards.map((c) => <Card key={c} card={c} />) : '—'}</span>
-                      <span className="hx-winner">{top && top.won > 0 ? (top.uid === me.id ? 'You' : nameOf(top)) : '—'}</span>
+                      <span className="hx-winner">{top && top.won > 0 ? (top.uid === me.id ? asName || 'You' : nameOf(top)) : '—'}</span>
                       <span className="hx-rowpot">{fmt(h.pot)}</span>
                     </button>
                   </li>

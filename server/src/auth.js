@@ -7,7 +7,7 @@ import { config } from './config.js';
 import { User, Txn, LoginCode, Hand, HAND_KEEP_DAYS } from './models.js';
 import { sendLoginCode } from './mailer.js';
 import mongoose from 'mongoose';
-import { selfView } from './poker/manager.js';
+import { selfView, isAdmin } from './poker/manager.js';
 import { bestHand, equityMulti } from './poker/handEval.js';
 
 const googleClient = config.googleClientId ? new OAuth2Client(config.googleClientId) : null;
@@ -168,7 +168,8 @@ router.get('/me', requireUser, (req, res) => res.json(selfView(req.user)));
 
 // A player's own recent wallet history.
 // ---- hand history: only hands the player was dealt into, and only cards they are allowed to see ----
-const handView = (h, uid) => ({
+// (The admin may look at any player's hands, and may ask to see every card: see viewerOf.)
+const handView = (h, uid, reveal = false) => ({
   id: h._id.toString(),
   at: h.at,
   tableId: h.tableId,
@@ -192,7 +193,7 @@ const handView = (h, uid) => ({
     name: p.name,
     picture: p.picture || '',
     seat: p.seat,
-    cards: (p.uid === uid ? p.cards : p.revealed).map((c) => c || null),
+    cards: (reveal || p.uid === uid ? p.cards : p.revealed).map((c) => c || null),
     start: p.start,
     won: p.won,
     net: p.net,
@@ -231,17 +232,39 @@ function handExtras(view) {
   return { odds, best };
 }
 
+// Whose hand history this request is for, and whether every card is shown. Only the admin may ask
+// for another player's hands (?as=<player id>) or for all cards (?reveal=1); anyone else asking for
+// either is refused, so players still only ever see their own hands and the cards shown at the table.
+function viewerOf(req, res) {
+  const asId = typeof req.query.as === 'string' ? req.query.as : '';
+  const reveal = req.query.reveal === '1';
+  if ((asId || reveal) && !isAdmin(req.user)) {
+    res.status(403).json({ error: 'Only the admin can see other players\' hands' });
+    return null;
+  }
+  if (asId && !mongoose.isValidObjectId(asId)) {
+    res.status(400).json({ error: 'Unknown player' });
+    return null;
+  }
+  return { uid: asId || req.user._id.toString(), reveal, admin: !!(asId || reveal) };
+}
+
 router.get('/hand/:id', requireUser, async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Hand not found' });
-  const uid = req.user._id.toString();
-  const h = await Hand.findOne({ _id: req.params.id, uids: uid }).lean();
+  const v = viewerOf(req, res);
+  if (!v) return;
+  const uid = v.uid;
+  // The admin can open any hand; a player only one they were dealt into.
+  const h = await Hand.findOne(v.admin ? { _id: req.params.id } : { _id: req.params.id, uids: uid }).lean();
   if (!h) return res.status(404).json({ error: 'Hand not found' });
-  const view = handView(h, uid);
+  const view = handView(h, uid, v.reveal);
   res.json({ hand: view, ...handExtras(view) });
 });
 
 router.get('/hands', requireUser, async (req, res) => {
-  const uid = req.user._id.toString();
+  const v = viewerOf(req, res);
+  if (!v) return;
+  const uid = v.uid;
   const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
   const limit = Math.min(50, num(req.query.limit) || 20);
   const from = num(req.query.from);
@@ -251,14 +274,16 @@ router.get('/hands', requireUser, async (req, res) => {
   if (typeof req.query.tableId === 'string' && req.query.tableId) find.tableId = req.query.tableId.slice(0, 80);
   if (from || to) find.at = { ...(from ? { $gte: new Date(from) } : {}), ...(to ? { $lt: new Date(to) } : {}) };
   const hands = await Hand.find(find).sort({ at: -1 }).limit(limit + 1).lean();
-  res.json({ hands: hands.slice(0, limit).map((h) => handView(h, uid)), more: hands.length > limit });
+  res.json({ hands: hands.slice(0, limit).map((h) => handView(h, uid, v.reveal)), more: hands.length > limit });
 });
 
 // The player's games: each unbroken sitting at one table (a whole tournament, or a cash session
 // with no gap longer than GAME_GAP_MS between hands), with who they played against.
 const GAME_GAP_MS = 20 * 60 * 1000;
 router.get('/hands/games', requireUser, async (req, res) => {
-  const uid = req.user._id.toString();
+  const v = viewerOf(req, res);
+  if (!v) return;
+  const uid = v.uid;
   const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
   const from = num(req.query.from);
   const to = num(req.query.to);
@@ -312,13 +337,28 @@ router.get('/hands/games', requireUser, async (req, res) => {
 
 // The tables the player has hands at, for the filter.
 router.get('/hands/tables', requireUser, async (req, res) => {
+  const v = viewerOf(req, res);
+  if (!v) return;
   const rows = await Hand.aggregate([
-    { $match: { uids: req.user._id.toString() } },
+    { $match: { uids: v.uid } },
     { $group: { _id: '$tableName', hands: { $sum: 1 }, last: { $max: '$at' } } },
     { $sort: { last: -1 } },
     { $limit: 60 },
   ]);
   res.json({ tables: rows.map((r) => ({ name: r._id, hands: r.hands })), keepDays: HAND_KEEP_DAYS });
+});
+
+// Admin only: every player with hands in the history, for the "whose hands" dropdown.
+router.get('/hands/players', requireUser, async (req, res) => {
+  if (!isAdmin(req.user)) return res.status(403).json({ error: 'Admins only' });
+  const rows = await Hand.aggregate([
+    { $sort: { at: -1 } },
+    { $unwind: '$players' },
+    { $group: { _id: '$players.uid', name: { $first: '$players.name' }, hands: { $sum: 1 }, last: { $first: '$at' } } },
+    { $sort: { last: -1 } },
+    { $limit: 200 },
+  ]);
+  res.json({ players: rows.map((r) => ({ id: r._id, name: r.name, hands: r.hands, last: r.last })) });
 });
 
 router.get('/wallet/txns', requireUser, async (req, res) => {

@@ -5,6 +5,7 @@ import Replayer from './Replayer.jsx';
 
 // Hand history, organised as: day -> game (one sitting at a table, or one tournament) -> hands.
 // Any hand opens in the replayer. Other players' cards appear only if they were shown at the table.
+// The admin can also pick any player to see their hands, and turn every card face up.
 
 const SUIT = { s: '♠', h: '♥', d: '♦', c: '♣' };
 const PAGE = 30;
@@ -102,7 +103,7 @@ function GameCard({ game, onOpen }) {
 }
 
 // One game: its hands, newest first, each opening in the replayer.
-function GameHands({ token, me, game, onBack }) {
+function GameHands({ token, me, game, onBack, extra = '', asName = '' }) {
   const [hands, setHands] = useState(null);
   const [more, setMore] = useState(false);
   const [error, setError] = useState('');
@@ -113,11 +114,11 @@ function GameHands({ token, me, game, onBack }) {
     if (game.tableId) q.set('tableId', game.tableId);
     else q.set('table', game.tableName);
     if (before) q.set('before', before);
-    return api(`/hands?${q}`, { token });
+    return api(`/hands?${q}${extra ? `&${extra}` : ''}`, { token });
   };
   useEffect(() => {
     query().then((r) => { setHands(r.hands); setMore(r.more); }).catch((err) => setError(err.message));
-  }, [game.id]);
+  }, [game.id, extra]);
   const loadMore = () =>
     query(new Date(hands[hands.length - 1].at).getTime())
       .then((r) => { setHands([...hands, ...r.hands]); setMore(r.more); })
@@ -174,7 +175,7 @@ function GameHands({ token, me, game, onBack }) {
         </>
       )}
       {replay != null && hands?.[replay] && (
-        <Replayer token={token} hands={hands} index={replay} me={me} onIndex={setReplay} onClose={() => setReplay(null)} />
+        <Replayer token={token} hands={hands} index={replay} me={me} extra={extra} asName={asName} onIndex={setReplay} onClose={() => setReplay(null)} />
       )}
     </section>
   );
@@ -289,13 +290,27 @@ export default function Hands({ token, me }) {
   const [game, setGame] = useState(null);
   const [error, setError] = useState('');
   const [keepDays, setKeepDays] = useState(30);
+  // Admin only: whose hands to show ('' = my own), and whether to turn every card face up.
+  const [players, setPlayers] = useState([]);
+  const [viewId, setViewId] = useState('');
+  const [reveal, setReveal] = useState(true);
+  const adminView = !!me.isAdmin;
+  const extra = adminView ? new URLSearchParams({ ...(viewId ? { as: viewId } : {}), ...(reveal ? { reveal: '1' } : {}) }).toString() : '';
+  const viewed = viewId ? players.find((p) => p.id === viewId) : null;
+  const who = viewed ? { ...me, id: viewed.id, name: viewed.name } : me; // whose seat the hands are seen from
 
   useEffect(() => {
-    api('/hands/tables', { token }).then((r) => {
+    if (!adminView) return;
+    api('/hands/players', { token }).then((r) => setPlayers(r.players.filter((p) => p.id !== me.id))).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    setTable('');
+    api(`/hands/tables${extra ? `?${extra}` : ''}`, { token }).then((r) => {
       setTables(r.tables);
       setKeepDays(r.keepDays);
     }).catch(() => {});
-  }, []);
+  }, [viewId]);
 
   useEffect(() => {
     if (period === 'day' && !day) return;
@@ -307,7 +322,7 @@ export default function Hands({ token, me }) {
     if (table) q.set('table', table);
     if (from) q.set('from', from);
     if (to) q.set('to', to);
-    api(`/hands/games?${q}`, { token })
+    api(`/hands/games?${q}${extra ? `&${extra}` : ''}`, { token })
       .then((r) => {
         if (cancelled) return;
         setGames(r.games);
@@ -317,9 +332,9 @@ export default function Hands({ token, me }) {
     return () => {
       cancelled = true;
     };
-  }, [table, period, day]);
+  }, [table, period, day, extra]);
 
-  if (game) return <GameHands token={token} me={me} game={game} onBack={() => setGame(null)} />;
+  if (game) return <GameHands token={token} me={who} game={game} extra={extra} asName={viewed?.name || ''} onBack={() => setGame(null)} />;
 
   const days = games ? byDay(games) : [];
   const total = (games || []).reduce((n, g) => n + g.net, 0);
@@ -327,8 +342,25 @@ export default function Hands({ token, me }) {
 
   return (
     <section className="hh">
+      {adminView && (
+        <div className="hh-admin">
+          <span className="hh-admin-tag">👑 Admin</span>
+          <label>
+            <span>Player</span>
+            <select value={viewId} onChange={(e) => { setViewId(e.target.value); setGame(null); }}>
+              <option value="">Me ({me.name})</option>
+              {players.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.hands} hands)</option>)}
+            </select>
+          </label>
+          <label className="hh-reveal">
+            <input type="checkbox" checked={reveal} onChange={(e) => setReveal(e.target.checked)} />
+            <span>Show all cards</span>
+          </label>
+        </div>
+      )}
       <p className="muted small tab-note">
-        Your hands from the last {keepDays} days, grouped into games. Open a game to see its hands, and tap any hand to replay it step by step.
+        {viewed ? <><b>{viewed.name}</b>'s hands</> : 'Your hands'} from the last {keepDays} days, grouped into games. Open a game to see its hands, and tap any hand to replay it step by step.
+        {adminView && reveal ? ' Every player\'s cards are shown, including folded hands.' : ''}
       </p>
       <div className="hh-filters">
         <div className="hg-periods" role="tablist" aria-label="When">
